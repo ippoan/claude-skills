@@ -41,7 +41,7 @@ if [[ "${PR_PUSH_ALLOW_ANY:-0}" != "1" ]]; then
         | grep -oE '[^/:]+/[^/]+$' || echo "")
     fi
     if [[ -n "$ALLOWLIST_REPO" ]] \
-       && grep -vE '^[[:space:]]*(#|$)' "$ALLOWLIST" | grep -qxF "$ALLOWLIST_REPO"; then
+       && grep -qxF "$ALLOWLIST_REPO" < <(grep -vE '^[[:space:]]*(#|$)' "$ALLOWLIST"); then
       echo "ERROR: $ALLOWLIST_REPO は wt-direct-push allowlist に登録済 (branch protection 無し / auto-merge 未設定)。" >&2
       echo "       /pr-push ではなく /wt-direct-push でコミット済み変更を直 push してください:" >&2
       echo "         bash ~/.claude/skills/wt-direct-push/scripts/wt-direct-push.sh" >&2

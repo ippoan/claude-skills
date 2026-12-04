@@ -107,14 +107,14 @@ for dir in "${DIRS[@]}"; do
             case "$basename_lock" in
                 package-lock.json)
                     if grep -q "\"$pkg\"" "$lockfile" 2>/dev/null; then
-                        if grep -A5 "\"$pkg\"" "$lockfile" 2>/dev/null | grep -q "\"version\": \"$ver\""; then
+                        if grep -q "\"version\": \"$ver\"" < <(grep -A5 "\"$pkg\"" "$lockfile" 2>/dev/null); then
                             found=true
                         fi
                     fi
                     ;;
                 yarn.lock)
                     if grep -qE "\"?${pkg}@" "$lockfile" 2>/dev/null; then
-                        if grep -A2 "${pkg}@" "$lockfile" 2>/dev/null | grep -q "version \"$ver\""; then
+                        if grep -q "version \"$ver\"" < <(grep -A2 "${pkg}@" "$lockfile" 2>/dev/null); then
                             found=true
                         fi
                     fi

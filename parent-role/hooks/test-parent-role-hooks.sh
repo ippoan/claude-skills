@@ -777,6 +777,8 @@ check 229 G 'claude-spawn 起動で -n 無し (marker 無し) → deny' deny \
   "$(decision "$(run "$G" "$(bash_payload "$SID" "claude-spawn -d /x 'やって'")")")"
 check 230 G '-n が 3 形に当たらない (marker 無し) → deny' deny \
   "$(decision "$(run "$G" "$(bash_payload "$SID" "claude-spawn -n '点呼一覧 API の絞り込み' -d /x 'p'")")")"
+# ~ は展開させず、コマンド文字列の一部としてそのまま hook に渡す (パス付きの claude-spawn の判定を見るため)
+# shellcheck disable=SC2088
 check 231 G '-n が正しい子の形 (パス付き・marker 無し) → 通る' allow \
   "$(decision "$(run "$G" "$(bash_payload "$SID" "~/.local/bin/claude-spawn -n '[S] #p793-c1 題' -d /x 'p'")")")"
 check 232 G '-l (一覧) → 素通し' allow "$(decision "$(run "$G" "$(bash_payload "$SID" 'claude-spawn -l')")")"
