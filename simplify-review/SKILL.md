@@ -84,7 +84,7 @@ Agent(subagent_type: "simplify-reviewer", prompt: <下の入力>)
 "PreToolUse": [
   { "matcher": "Agent",
     "hooks": [{ "type": "command", "command": "bash ~/.claude/hooks/simplify-review-log.sh", "timeout": 10 }] },
-  { "matcher": "ExitPlanMode|mcp__ccd_session__spawn_task",
+  { "matcher": "ExitPlanMode|mcp__ccd_session__spawn_task|Bash",
     "hooks": [{ "type": "command", "command": "bash ~/.claude/hooks/require-simplify-review.sh", "timeout": 10,
                 "statusMessage": "計画が simplify-reviewer を通ったか確認中" }] }
 ]
@@ -93,7 +93,7 @@ Agent(subagent_type: "simplify-reviewer", prompt: <下の入力>)
 | hook | いつ | 何をするか |
 |---|---|---|
 | `simplify-review-log.sh` | `Agent` の PreToolUse | `subagent_type == simplify-reviewer` なら証跡を `~/.claude/state/simplify-reviewed/<session_id>` に追記。素通し |
-| `require-simplify-review.sh` | `ExitPlanMode` / `spawn_task` の PreToolUse | 証跡が無ければ **deny** (理由に渡すものの一覧を書く)。在れば素通し |
+| `require-simplify-review.sh` | `ExitPlanMode` / `spawn_task` / `Bash` の PreToolUse | 証跡が無ければ **deny** (理由に渡すものの一覧を書く)。在れば素通し。`Bash` は `claude-spawn` の起動 (`-l` `-W` `-k` などの起動しない旗を除く) だけを見て、他の Bash は素通し (Refs ippoan/claude-skills#227) |
 
 - **1 セッション 1 回で通る。** 計画を直したあと再度通すかは親の判断 (deny はもう出ない)
 - **agent 定義 (`~/.claude/agents/simplify-reviewer.md`) が無い環境では素通し (fail-open)。**
