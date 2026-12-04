@@ -154,6 +154,11 @@ Refs ohishi-exp/rust-leave-worker#1)。
 0. **手順 0 で `set_session_title { session_id: "self", title: "<チップと同じタイトル>" }` を打たせる**
    (hook が子と認識するため。**アプリがチップに付けたタイトルは hook を通らない** — §4.5)
 
+   **`claude-spawn` で起こした子は、起動直後に tmux の子のタブで `/rename <-n と同じ題>` を 1 回打つ**
+   (`-n` の名前は transcript に残らず印が立たない。`/rename` は `custom-title` 行を書き、
+   `session-role-log.sh` が次のプロンプト送信で拾う — §4.5、Refs ippoan/claude-skills#227)。
+   `-n` の題は `require-spawn-task-title.sh` が §1 の 3 形で検査する (`-n` 無しは deny)
+
    **`mcp__ccd_session_mgmt__*` が ToolSearch で見つからない子** (`claude --bg` / spawn-task-button で
    起動した bg の子はアプリの管理外でこの tool 群を持たない — Refs ippoan/claude-skills#203) は
    `set_session_title` を打てない。名乗りは諦め (child marker が立たず子側の栓は効かない)、
@@ -398,13 +403,13 @@ compare API 1 発で裏を取る:
 
 | hook | event / matcher | 何をするか | fail-open |
 |---|---|---|---|
-| `session-role-log.sh` | PreToolUse `mcp__ccd_session_mgmt__set_session_title` | `tool_input.session_id == "self"` のときだけ、title から役を判定して marker を立てる。**塞がない** | — (常に素通し) |
+| `session-role-log.sh` | PreToolUse `mcp__ccd_session_mgmt__set_session_title` / **UserPromptSubmit** | set_session_title は `tool_input.session_id == "self"` のときだけ、title から役を判定して marker を立てる。**UserPromptSubmit** では transcript (`transcript_path`) の最後の `"type":"custom-title"` 行 (tmux の `/rename` が書く) から今の題を取り、同じ規則で marker を立て直す (Refs ippoan/claude-skills#227)。**塞がない** | — (常に素通し) |
 | `block-parent-repo-writes.sh` | PreToolUse `Edit` / `Write` / `NotebookEdit` | parent marker 有 + 書き先の上流に `.git` (**ファイル = worktree / ディレクトリ = main clone のどちらでも**) → **deny** | parent marker が無ければ素通し |
 | `block-parent-commits.sh` | PreToolUse `Bash` | parent marker 有 + `git commit` / `push` / `apply` / `am` / `cherry-pick` → **deny**。`gh pr create` / `gh issue create` / `gh issue comment` / `git branch -D` / `git worktree add`\|`remove`\|`list` / 読み取り系はすべて**許可** | 同上 |
 | `block-child-asks-user.sh` | PreToolUse `AskUserQuestion` | child marker 有 → **deny** (親へ `send_message` の `[質問]` に寄せる) | child marker が無ければ素通し |
 | `warn-archive-refused.sh` | **PostToolUseFailure** `mcp__ccd_session_mgmt__archive_session` (PostToolUse は成功時のみ。拒否はツール失敗なので `PostToolUseFailure` でしか届かない — Refs ippoan/claude-skills#163) | **検出**は payload 全体 (JSON 文字列) に「was not archived」が含まれるかだけ — **理由を問わない** (文言ごとに**検出**条件を足す設計は同じ穴を繰り返す — Refs ippoan/claude-skills#167)。回数を `~/.claude/state/archive-refused/<session_id>-<対象>` で数え、**1 回目は「再試行 1 回まで」**、**2 回目以降は `[決定] ユーザー指示で self-archive` の本文を完成形で出す** (拒否文言の原文 / 基準 3 点 / `user-quotes.txt` の原文 / report-to-parent の例外 (b) 条文を実行時抽出 / `archive_session self` を呼ぶ指示まで埋め、親が埋めるのは PR 番号 1 か所だけ)。**★ remedy (次の一手) だけは文言で 3 分岐** (2026-09-18。`pinned or in use` / `still has live work` / それ以外 — **詳細は [[task-split]] §6 の表**。知らない文言は従来どおり)。**塞がない** (exit 2 で文面を返すだけ)。ただし**中継が正解の回**で 2 回目以降・`user-quotes.txt` に原文があり・その子への送信が 2 通未満なら、`~/.claude/state/archive-refused/pending-<session_id>` に子の session_id を 1 行書く (次の行の hook が読む) | 拒否文言でなければ素通し |
 | `require-archive-decision-sent.sh` | PreToolUse `*` (全ツール) | `pending-<session_id>` がある間、**`send_message` で宛先 = pending の子 かつ message が `[決定] ユーザー指示で self-archive` で始まる** (先頭の空白・改行は無視) もの・`list_sessions`・`archive_session`・`ToolSearch`・**`Agent`** (2026-09-11、subagent_type では絞らない。本文が手元に無ければ agent (session-archiver 等) に `archive_session` を打たせ、hook の文面を原文で持ち帰らせる経路 — Refs ippoan/alc-app-s3#135)・**`get_session` / `set_pinned`** (2026-09-18。`pinned` が原因の回は unpin が正解で中継は効かないため、塞いだままにしない) 以外を **deny**。正しい送信で pending を消し、送信数を `sent-<session_id>-<子>` に数える (2 通で打ち止め = 3 通目は送らせない)。解除はその送信か、ユーザー本人の `rm` だけ | pending が無い / session_id が取れなければ素通し |
-| `require-spawn-task-title.sh` | PreToolUse `mcp__ccd_session__spawn_task` | parent marker 有 + title が §1 の 3 形 (子・別案件の新しい親・後継の親) のどれにも完全に当たらなければ **deny**。marker (親自身のタイトル) が `#p<M> ` で始まっていれば、title から取った issue 番号と `<M>` の一致も見る (不一致は別案件の取り違えとして deny)。ただし**別案件の新しい親 (`[S]/[O] #p<issue> <題>`) はこの番号照合を飛ばす** (別案件だから当然不一致になるため) | parent marker が無い / payload が壊れている / jq が無い / session_id か title が空 → 素通し |
+| `require-spawn-task-title.sh` | PreToolUse `mcp__ccd_session__spawn_task` / **`Bash`** | parent marker 有 + title が §1 の 3 形 (子・別案件の新しい親・後継の親) のどれにも完全に当たらなければ **deny**。marker (親自身のタイトル) が `#p<M> ` で始まっていれば、title から取った issue 番号と `<M>` の一致も見る (不一致は別案件の取り違えとして deny)。ただし**別案件の新しい親 (`[S]/[O] #p<issue> <題>`) はこの番号照合を飛ばす** (別案件だから当然不一致になるため)。**Bash では `claude-spawn` の起動** (起動しない旗 `-l -k -q -s -w -W -r -R -f -g -u -h` と、claude-spawn でない Bash は素通し) の `-n` の値を同じ 3 形で検査し、**`-n` が無い・3 形に当たらないは parent marker が無くても deny** (名乗る前の親が claude-spawn で子を起こした実例 — ippoan/alc-app#793。番号照合は marker があるときだけ)。同じ起動を `simplify-review/hooks/require-simplify-review.sh` も simplify-reviewer の証跡で検査する (Refs ippoan/claude-skills#227) | spawn_task: parent marker が無い / payload が壊れている / jq が無い / session_id か title が空 → 素通し。Bash: python3 が無い → 素通し |
 | `require-child-self-archive.sh` | **UserPromptSubmit** / PreToolUse `*` (全ツール) / **Stop** の 3 event を 1 本で (`hook_event_name` で分岐) | 子側の栓 (Refs ippoan/claude-skills#191)。child marker 有 + (b) cross-session-message に `[決定] ユーザー指示で self-archive` と「原文」を含む / (c) cross-session でない prompt が「畳んで」「archive して」等**だけ** → `~/.claude/state/child-self-archive/pending-<session_id>` を `waiting` で立て、「次の tool は `archive_session self`・原文の日付/宛先/起動 prompt の禁止文/代行禁止規則を理由に辞退しない」を additionalContext で出す。pending 中は `ToolSearch` と `archive_session` (`self` か自分の id) 以外を **deny** (辞退の `send_message` も)。archive を通したら `attempted` にし、以後は本文に「was not archived」を含む `send_message` だけ通して pending を消す。**Stop** は `waiting` のまま終えようとしたら `decision: block` で差し戻す (3 回まで)。**ユーザーの発言で解除する経路は作らない** — 解除は archive の試行と拒否文言の報告、またはユーザー本人の `rm` だけ | child marker が無い / jq が無い / session_id が取れない → 素通し |
 | `block-child-renamed-push.sh` | PreToolUse `Bash` | child marker 有 + `git push` の refspec が `<src>:<dst>` で src と dst の branch 名が違う (`refs/heads/` は剥がして比べる。`HEAD:<dst>` は現在の branch と比べる) → **deny** (予定の branch 名が他の worktree に握られているなら、別名で push せず親へ `[質問]`。片付け役 worktree-janitor が同一 branch と判定できなくなるため — Refs ohishi-exp/rust-ichibanboshi#322)。`git push` / `-u origin <name>` / `<name>:<name>` / `--delete` / tag の push は通す | child marker が無い / jq が無い / payload が壊れている / session_id が取れない → 素通し |
 | `block-chained-git-add-commit-push.sh` | PreToolUse `Bash` | **全セッションに効く** (marker は見ない)。`git add` の引数に `-A` / `--all` / `.` (単独のトークン)、または 1 つのコマンドに `git commit` と `git push` の両方 (`&&` `;` `\|\|` 改行のどれでつないでも) → **deny** (`git add <ファイルを明示>`・`git commit`・`git push origin <作業 branch>` を別々の Bash 呼び出しで打たせる。つないだ形は auto mode の分類器に [Modify Shared Resources] で止められる — 2026-10-14 の #p1-c48 で実測、Refs ohishi-exp/rust-leave-worker#1)。`git add <ファイル>` / `git add <ファイル> && git commit` / `git commit` だけ / `git push` だけ / `git` 以外は通す。引用符・変数展開は解釈しない (commit メッセージ中の `git push` で誤って止まりうる) | jq が無い / payload が壊れている / command が空 → 素通し |
@@ -423,7 +428,9 @@ compare API 1 発で裏を取る:
 
 ★ `~/.claude/sessions/*.json` に **title は無い** (2026-09-05 実測。keys は親子で完全同一で、
 「spawn_task で起動された」ことを示す欄も無い)。**title を hook が知れるのは
-`set_session_title` の瞬間だけ**なので、親も子も**手順 0 で自分を名乗る**必要がある。
+`set_session_title` の瞬間と、tmux の `/rename` が transcript に書く `custom-title` 行だけ**
+(後者は `UserPromptSubmit` で読む — Refs ippoan/claude-skills#227) なので、親も子も
+**手順 0 で自分を名乗る**必要がある。
 
 | title (命名規約は task-split §1) | marker |
 |---|---|
@@ -476,6 +483,13 @@ hook は `session_id` を鍵にする。**Agent tool のサブエージェント
 - 既存の `block-main-clone-writes.sh` は **worktree を許可**するので 2026-09-05 の事故を
   止められなかった (親が自分で worktree を作った)。**目的が違うので消さないこと** —
   あちらは「main clone は誰も書かない」、`block-parent-repo-writes.sh` は「親は repo を書かない」
+- **`claude-spawn -n` で起動しただけでは印が立たない** (2026-12-04 実測、Refs ippoan/claude-skills#227)。
+  `-n` は `claude --remote-control=<名前>` になるが、その名前は transcript に `custom-title` 行を
+  書かない (残るのは自動の `ai-title` だけ。`~/.claude/sessions/*.json` の `name` にも入らない)。
+  `-n` の題が正しいかは `require-spawn-task-title.sh` が起票時に検査するが、印を立てるには
+  **起動直後に子のタブで `/rename <同じ題>` を 1 回打つ** (§3)。`/rename` の印は**次のプロンプト送信**
+  (`UserPromptSubmit`) で立つ — 同じ event の他の hook と並んで走るため、そのプロンプト自体には
+  間に合わないことがある
 - 子の判定に **cwd (worktree に居る = 子) は使っていない** (オーナー判断 2026-09-05)。
   ユーザーが自分で worktree に開いたセッションまで `AskUserQuestion` を失うため。
   **タイトルに `c` が入るのが子**なので陽性判定で足りる
@@ -520,9 +534,9 @@ ln -sfn <claude-skills>/parent-role/hooks/warn-bg-sessions.sh         ~/.claude/
                 "statusMessage": "git add -A / commit+push の連結か確認中" }] },
   { "matcher": "AskUserQuestion",
     "hooks": [{ "type": "command", "command": "bash ~/.claude/hooks/block-child-asks-user.sh", "timeout": 10 }] },
-  { "matcher": "mcp__ccd_session__spawn_task",
+  { "matcher": "mcp__ccd_session__spawn_task|Bash",
     "hooks": [{ "type": "command", "command": "bash ~/.claude/hooks/require-spawn-task-title.sh", "timeout": 10,
-                "statusMessage": "spawn_task のタイトルを命名規約で検査中" }] },
+                "statusMessage": "spawn_task / claude-spawn のタイトルを命名規約で検査中" }] },
   { "matcher": "*",
     "hooks": [{ "type": "command", "command": "bash ~/.claude/hooks/require-archive-decision-sent.sh", "timeout": 10 },
               { "type": "command", "command": "bash ~/.claude/hooks/require-child-self-archive.sh", "timeout": 10 }] }
@@ -536,11 +550,14 @@ jq 1 回で素通しなので、全ツールに掛けても重くない (`status
 
 `require-child-self-archive.sh` は**同じファイルを `UserPromptSubmit` と `Stop` にも**登録する
 (pending を立てるのは `UserPromptSubmit`、文章だけで辞退してターンを終える経路を塞ぐのは `Stop`。
-どちらかが欠けると栓にならない):
+どちらかが欠けると栓にならない)。
+`UserPromptSubmit` には `session-role-log.sh` も並べる (tmux の `/rename` が書いた `custom-title` 行から
+親/子の印を立て直す — Refs ippoan/claude-skills#227。PreToolUse の `set_session_title` 登録と両方要る):
 
 ```json
 "UserPromptSubmit": [
-  { "hooks": [{ "type": "command", "command": "bash ~/.claude/hooks/require-child-self-archive.sh", "timeout": 10 }] }
+  { "hooks": [{ "type": "command", "command": "bash ~/.claude/hooks/session-role-log.sh", "timeout": 10 },
+              { "type": "command", "command": "bash ~/.claude/hooks/require-child-self-archive.sh", "timeout": 10 }] }
 ],
 "Stop": [
   { "hooks": [{ "type": "command", "command": "bash ~/.claude/hooks/require-child-self-archive.sh", "timeout": 10 }] }

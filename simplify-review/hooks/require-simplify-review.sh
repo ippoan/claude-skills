@@ -1,11 +1,16 @@
 #!/bin/bash
-# PreToolUse / matcher: ExitPlanMode|mcp__ccd_session__spawn_task
+# PreToolUse / matcher: ExitPlanMode|mcp__ccd_session__spawn_task|Bash
 # 計画から実装へ移る 2 つの口 (plan mode を抜ける / 子タスクを起票する) を、
 # このセッションで simplify-reviewer を 1 回以上起動するまで塞ぐ。
 #
 # Why: 2026-08-24〜31 の 1 週間で +55.7k/−3.4k 行 (16:1)。同型スイープが 3 世代続き、
 # 削減を名乗った計画の半分が実装前の実測で消えた。「計画を reviewer に通す」を
 # 手順に書くだけでは後回しになる (戻る引き金が無い) ので、口そのものを塞ぐ。
+#
+# Bash は claude-spawn の**起動**だけを口として扱い、それ以外の Bash は先頭で素通しする
+# (2026-12-04、Refs ippoan/claude-skills#227。ippoan/alc-app#793 で claude-spawn の起票が
+# この検査を素通りした)。起動の判定は parent-role/hooks/require-spawn-task-title.sh と
+# 同じ python 片を重複で持つ (lib にはしない — 片方だけ直さないこと)。
 #
 # 挙動:
 # - 証跡 (~/.claude/state/simplify-reviewed/<session_id>、simplify-review-log.sh が書く) が
@@ -23,9 +28,33 @@ AGENT_DEF="${HOME}/.claude/agents/simplify-reviewer.md"
 payload=$(cat 2>/dev/null || true)
 [ -n "$payload" ] || exit 0
 
+tool=$(printf '%s' "$payload" | jq -r '.tool_name // empty' 2>/dev/null || true)
+if [ "$tool" = "Bash" ]; then
+  cmd=$(printf '%s' "$payload" | jq -r '.tool_input.command // empty' 2>/dev/null || true)
+  case "$cmd" in *claude-spawn*) ;; *) exit 0 ;; esac
+  spawn=$(printf '%s' "$cmd" | python3 -c '
+import getopt, os, shlex, sys
+SEP = {";", "&&", "||", "|", "&", "(", ")"}
+def parse(t):
+    lx = shlex.shlex(t, posix=True, punctuation_chars=True); lx.whitespace_split = True; w = list(lx)
+    for i, x in enumerate(w):
+        if os.path.basename(x) == "claude-spawn" and (i == 0 or w[i-1] in SEP or w[i-1] in ("bash", "sh", "exec")):
+            a = w[i+1:]; a = a[:next((j for j, y in enumerate(a) if y in SEP), len(a))]
+            try: o = getopt.getopt(a, "n:d:m:a:u:r:RlfgwW:k:q:s:Th")[0]
+            except getopt.GetoptError: o = []
+            return "skip" if any(k[1] in "lkqswWrRfguh" for k, _ in o) else "launch:" + dict(o).get("-n", "")
+    return "skip"
+s = sys.stdin.read()
+for t in [s] + s.splitlines():
+    try: print(parse(t)); break
+    except ValueError: pass
+else: print("launch:")
+' 2>/dev/null) || exit 0
+  case "$spawn" in launch:*) tool="claude-spawn の起動" ;; *) exit 0 ;; esac
+fi
+
 sid=$(printf '%s' "$payload" | jq -r '.session_id // empty' 2>/dev/null || true)
 [ -n "$sid" ] || exit 0
-tool=$(printf '%s' "$payload" | jq -r '.tool_name // empty' 2>/dev/null || true)
 
 sid_safe=$(printf '%s' "$sid" | tr -c 'A-Za-z0-9_-' '_')
 [ -s "${STATE_DIR}/${sid_safe}" ] && exit 0

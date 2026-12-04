@@ -22,7 +22,7 @@ REPO=$(echo "$REMOTE_URL" | sed -E 's#^(git@github\.com:|https://github\.com/)([
 [[ -z "$REPO" || "$REPO" == "$REMOTE_URL" ]] && { echo "ERROR: origin remote 解決失敗: $REMOTE_URL" >&2; exit 1; }
 
 # --- 2. allowlist チェック ---
-if ! grep -vE '^[[:space:]]*(#|$)' "$ALLOWLIST" | grep -qxF "$REPO"; then
+if ! grep -qxF "$REPO" < <(grep -vE '^[[:space:]]*(#|$)' "$ALLOWLIST"); then
   echo "ERROR: $REPO は direct-push-OK ホワイトリストにありません" >&2
   echo "       通常 repo は /pr-push を使ってください。" >&2
   echo "       direct-push を許可する場合は $ALLOWLIST に '$REPO' を追加してから再実行。" >&2
