@@ -15,6 +15,7 @@ G="${HERE}/require-spawn-task-title.sh"
 J="${HERE}/block-child-renamed-push.sh"
 K="${HERE}/warn-bg-sessions.sh"
 L="${HERE}/block-chained-git-add-commit-push.sh"
+S="${HERE}/../../simplify-review/hooks/require-simplify-review.sh"
 
 SANDBOX=$(mktemp -d /tmp/parent-role-hooks-test.XXXXXX)
 trap 'rm -rf "$SANDBOX"' EXIT
@@ -767,6 +768,68 @@ check 224 L '壊れた payload → 素通し' allow "$(decision "$(run "$L" 'not
 check 225 L 'command が空 → 素通し' allow "$(decision "$(run "$L" "$(bash_payload "$SID" '')")")"
 nojq=$(printf '%s' "$(bash_payload "$SID" 'git add -A')" | PATH="$NOJQ_PATH" "$(command -v bash)" "$L" 2>/dev/null; echo "rc=$?")
 check 226 L 'jq が無い → 素通し (出力なし・exit 0)' 'rc=0' "$nojq"
+reset_markers
+
+echo
+echo "=== G-3. claude-spawn の起動 (Bash) を命名規約で検査 — marker 無しでも効く (Refs ippoan/claude-skills#227) ==="
+reset_markers
+check 229 G 'claude-spawn 起動で -n 無し (marker 無し) → deny' deny \
+  "$(decision "$(run "$G" "$(bash_payload "$SID" "claude-spawn -d /x 'やって'")")")"
+check 230 G '-n が 3 形に当たらない (marker 無し) → deny' deny \
+  "$(decision "$(run "$G" "$(bash_payload "$SID" "claude-spawn -n '点呼一覧 API の絞り込み' -d /x 'p'")")")"
+check 231 G '-n が正しい子の形 (パス付き・marker 無し) → 通る' allow \
+  "$(decision "$(run "$G" "$(bash_payload "$SID" "~/.local/bin/claude-spawn -n '[S] #p793-c1 題' -d /x 'p'")")")"
+check 232 G '-l (一覧) → 素通し' allow "$(decision "$(run "$G" "$(bash_payload "$SID" 'claude-spawn -l')")")"
+check 233 G '-W 30 (待つ) → 素通し' allow "$(decision "$(run "$G" "$(bash_payload "$SID" 'claude-spawn -W 30')")")"
+check 234 G '-k x (終了) → 素通し' allow "$(decision "$(run "$G" "$(bash_payload "$SID" 'claude-spawn -k x')")")"
+check 235 G 'claude-spawn でない Bash → 素通し' allow "$(decision "$(run "$G" "$(bash_payload "$SID" 'git status')")")"
+check 236 G 'claude-spawn を読むだけ (sed -n 1p …/claude-spawn) → 素通し' allow \
+  "$(decision "$(run "$G" "$(bash_payload "$SID" 'sed -n 1p ~/.local/bin/claude-spawn')")")"
+check 237 G 'heredoc の prompt (引用符が行をまたぐ) + 正しい -n → 通る' allow \
+  "$(decision "$(run "$G" "$(bash_payload "$SID" "cd /x && claude-spawn -n '#p793 題' \"\$(cat <<'EOF'
+it's
+EOF
+)\"")")")"
+reset_markers; mk_parent_titled "$SID" '#p793 点呼タブの監督'
+check 238 G 'marker #p793 + -n が #p794-c… (番号の取り違え) → deny' deny \
+  "$(decision "$(run "$G" "$(bash_payload "$SID" "claude-spawn -n '[S] #p794-c1 題' 'p'")")")"
+check 239 G 'marker #p793 + -n が #p793-c… → 通る' allow \
+  "$(decision "$(run "$G" "$(bash_payload "$SID" "claude-spawn -n '[S] #p793-c1 題' 'p'")")")"
+d=$(run "$G" "$(bash_payload "$SID" "claude-spawn 'p'")")
+check 240 G 'deny 文言に「/rename <同じ題>」' yes "$(has "$d" '/rename <同じ題>')"
+reset_markers
+
+echo
+echo "=== S. require-simplify-review.sh (claude-spawn の起動も計画から実装への口 — Refs ippoan/claude-skills#227) ==="
+mkdir -p "${HOME}/.claude/agents" && : > "${HOME}/.claude/agents/simplify-reviewer.md"
+check 241 S '証跡無し + claude-spawn 起動 → deny' deny \
+  "$(decision "$(run "$S" "$(bash_payload "$SID" "claude-spawn -n '[S] #p793-c1 題' 'p'")")")"
+check 242 S '証跡無し + claude-spawn -l → 素通し' allow "$(decision "$(run "$S" "$(bash_payload "$SID" 'claude-spawn -l')")")"
+check 243 S '証跡無し + claude-spawn でない Bash → 素通し' allow "$(decision "$(run "$S" "$(bash_payload "$SID" 'git status')")")"
+mkdir -p "${HOME}/.claude/state/simplify-reviewed" && echo x > "${HOME}/.claude/state/simplify-reviewed/${SID}"
+check 244 S '証跡有り + claude-spawn 起動 → 通る' allow \
+  "$(decision "$(run "$S" "$(bash_payload "$SID" "claude-spawn -n '[S] #p793-c1 題' 'p'")")")"
+rm -rf "${HOME}/.claude/agents" "${HOME}/.claude/state/simplify-reviewed"
+
+echo
+echo "=== A-2. session-role-log.sh (UserPromptSubmit。transcript の最後の custom-title 行で印を立て直す — /rename 用。Refs ippoan/claude-skills#227) ==="
+TP="${SANDBOX}/transcript.jsonl"
+ups_payload() { jq -nc --arg s "$1" --arg t "$2" '{session_id:$s,hook_event_name:"UserPromptSubmit",transcript_path:$t,prompt:"x"}'; }
+ct_line() { jq -nc --arg t "$1" '{type:"custom-title",customTitle:$t,sessionId:"x"}'; }
+reset_markers
+{ echo '{"type":"ai-title","aiTitle":"自動の名前"}'; ct_line '#p793 点呼タブの監督'; } > "$TP"
+run "$A" "$(ups_payload "$SID" "$TP")" >/dev/null
+check 245 A 'custom-title が #p793 … → parent marker' parent "$(state_of "$SID")"
+ct_line '[S] #p793-c1 点呼一覧 API の営業所・端末絞り込み' >> "$TP"
+run "$A" "$(ups_payload "$SID" "$TP")" >/dev/null
+check 246 A '最後の custom-title が子の形 → child marker (parent は消える)' child "$(state_of "$SID")"
+ct_line '[旧] #p793 点呼タブの監督' >> "$TP"
+run "$A" "$(ups_payload "$SID" "$TP")" >/dev/null
+check 247 A '最後の custom-title が [旧] → 両方消える' none "$(state_of "$SID")"
+echo '{"type":"ai-title","aiTitle":"#p1 自動の名前"}' > "$TP"
+run "$A" "$(ups_payload "$SID" "$TP")" >/dev/null
+check 248 A 'custom-title 無し (ai-title だけ。-n で起動しただけ) → 何も立たない' none "$(state_of "$SID")"
+check 249 A 'transcript_path が無いファイル → exit 0' 0 "$(run_rc "$A" "$(ups_payload "$SID" "${SANDBOX}/nope.jsonl")")"
 reset_markers
 
 echo
