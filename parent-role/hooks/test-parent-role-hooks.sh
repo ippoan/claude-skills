@@ -779,7 +779,7 @@ check 230 G '-n が 3 形に当たらない (marker 無し) → deny' deny \
   "$(decision "$(run "$G" "$(bash_payload "$SID" "claude-spawn -n '点呼一覧 API の絞り込み' -d /x 'p'")")")"
 # ~ は展開させず、コマンド文字列の一部としてそのまま hook に渡す (パス付きの claude-spawn の判定を見るため)
 # shellcheck disable=SC2088
-check 231 G '-n が正しい子の形 (パス付き・marker 無し) → 通る' allow \
+check 231 G '-n が正しい子の形 (パス付き) でも marker 無し (親が名乗っていない) → deny (Refs ippoan/alc-app#813)' deny \
   "$(decision "$(run "$G" "$(bash_payload "$SID" "~/.local/bin/claude-spawn -n '[S] #p793-c1 題' -d /x 'p'")")")"
 check 232 G '-l (一覧) → 素通し' allow "$(decision "$(run "$G" "$(bash_payload "$SID" 'claude-spawn -l')")")"
 check 233 G '-W 30 (待つ) → 素通し' allow "$(decision "$(run "$G" "$(bash_payload "$SID" 'claude-spawn -W 30')")")"
@@ -799,6 +799,32 @@ check 239 G 'marker #p793 + -n が #p793-c… → 通る' allow \
   "$(decision "$(run "$G" "$(bash_payload "$SID" "claude-spawn -n '[S] #p793-c1 題' 'p'")")")"
 d=$(run "$G" "$(bash_payload "$SID" "claude-spawn 'p'")")
 check 240 G 'deny 文言に「/rename <同じ題>」' yes "$(has "$d" '/rename <同じ題>')"
+reset_markers
+
+echo
+echo "=== G-4. claude-spawn で子を起こす親は #p<N> を名乗っていること (Refs ippoan/alc-app#813) ==="
+reset_markers
+d=$(run "$G" "$(bash_payload "$SID" "claude-spawn -n '[S] #p813-c1 y' 'p'")")
+check 250 G 'marker 無し + 子の形 -n → deny' deny "$(decision "$d")"
+check 251 G 'deny 文言に「/rename #p813 <短い題>」' yes "$(has "$d" '/rename #p813 <短い題>')"
+check 252 G 'deny 文言に set_session_title の案内' yes "$(has "$d" 'set_session_title')"
+reset_markers; mk_parent_titled "$SID" '#p900 x'
+check 253 G 'marker #p900 x + -n "[S] #p813-c1 y" → deny' deny \
+  "$(decision "$(run "$G" "$(bash_payload "$SID" "claude-spawn -n '[S] #p813-c1 y' 'p'")")")"
+reset_markers; mk_parent_titled "$SID" '#p8130 x'
+check 254 G 'marker #p8130 x (前方一致だけ) + -n "[S] #p813-c1 y" → deny' deny \
+  "$(decision "$(run "$G" "$(bash_payload "$SID" "claude-spawn -n '[S] #p813-c1 y' 'p'")")")"
+reset_markers; mk_parent "$SID"
+check 255 G '空の marker + 子の形 -n → deny' deny \
+  "$(decision "$(run "$G" "$(bash_payload "$SID" "claude-spawn -n '[S] #p813-c1 y' 'p'")")")"
+reset_markers; mk_parent_titled "$SID" '#p813 x'
+check 256 G 'marker #p813 x + -n "[S] #p813-c1 y" → 通る' allow \
+  "$(decision "$(run "$G" "$(bash_payload "$SID" "claude-spawn -n '[S] #p813-c1 y' 'p'")")")"
+reset_markers
+check 257 G 'marker 無し + 別案件の新しい親の形 "[S] #p900 z" → 通る' allow \
+  "$(decision "$(run "$G" "$(bash_payload "$SID" "claude-spawn -n '[S] #p900 z' 'p'")")")"
+check 258 G 'marker 無し + 後継の親の形 "#p813 z" → 通る' allow \
+  "$(decision "$(run "$G" "$(bash_payload "$SID" "claude-spawn -n '#p813 z' 'p'")")")"
 reset_markers
 
 echo
