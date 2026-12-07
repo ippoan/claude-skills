@@ -11,9 +11,10 @@
 # (前の世代も `#p135-c-dtako` 等で同じことをしていた)。
 #
 # 既知の穴 (承知の上で入れている):
-# (a) marker が無い親 (set_session_title 前・「#p135-監督」のような誤った親名) は
-#     全部素通しする。marker が立つのは、親が手順 0 で正しく `#p<issue> ` を名乗った
-#     後だけ
+# (a) spawn_task 経路では、marker が無い親 (set_session_title 前・「#p135-監督」のような
+#     誤った親名) は全部素通しする。marker が立つのは、親が手順 0 で正しく `#p<issue> ` を
+#     名乗った後だけ。★ Bash (claude-spawn) 経路で -n が子の形のときは逆に marker を要求する
+#     (marker が無い・marker の題が `#p<N> ` で始まらない → deny。下の「Bash 経路」の 2 段落目)
 # (b) marker は session-role-log.sh の `find -mtime +7` で掃かれ、書き直すのは
 #     改名時 (set_session_title を打った瞬間) だけなので、7 日を超えて続く親では
 #     この検査が外れる
@@ -26,6 +27,11 @@
 # ★ Bash 経路では「marker が無ければ素通し」(下の (a)) を適用しない。名乗る前の親が
 #   claude-spawn で子を起こした実例がそれなので、-n が無い・3 形に当たらないは marker 無しでも deny。
 #   issue 番号の照合だけは marker があるときに限る。
+# ★ ただし -n が子の形 (`[S]/[O] #p<N>-c<番号> <題>`) なら、Bash 経路では marker を必須にし、
+#   marker の中身 (親の題) が `#p<N> ` で始まることまで要求する (2026-12-07、Refs ippoan/alc-app#813)。
+#   #p813 の監督が名乗らないまま claude-spawn で子を 5 本起こし、子が ListAgents で `#p813 ` の
+#   親を見つけられず [開始]/[完了] を 1 通も送れなかった。別案件の新しい親の形・後継の親の形は
+#   今までどおり marker を要求しない。spawn_task 経路は変えない。
 # 起動の判定は require-simplify-review.sh と同じ python 片を重複で持つ (lib にはしない —
 # 片方だけ直さないこと)。
 #
@@ -115,6 +121,20 @@ else
 ${reason_forms}"
   jq -nc --arg r "$reason" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
   exit 0
+fi
+
+# Bash (claude-spawn) 経路の子の形: 呼んだセッション (親) が `#p<N> <題>` を名乗っていることを要求する。
+# 子は ListAgents で `#p<N> ` (直後がスペース) の親を探すので、名乗っていないと報告が届かない。
+if [ "$via_bash" -eq 1 ] && [[ "$title" =~ $child_re ]]; then
+  parent_title=""
+  [ -n "$sid" ] && [ -e "$marker" ] && parent_title=$(cat "$marker" 2>/dev/null || true)
+  named_re="^#p${parent_issue} "
+  if ! [[ "$parent_title" =~ $named_re ]]; then
+    reason="子 \`#p${parent_issue}-c…\` を起こす前に、このセッション (親) が \`#p${parent_issue} <短い題>\` を名乗っていない。子は ListAgents で \`#p${parent_issue} \` (直後がスペース) の親を探すので、名乗らないと報告が届かない。claude-spawn で動いている親は \`claude-spawn -l\` で自分の tmux 名を引き、\`tmux send-keys -t <自分の tmux 名> \"/rename #p${parent_issue} <短い題>\" Enter\` を打つ (印は次のプロンプト送信で立つ)。アプリのセッションなら \`set_session_title { session_id: \"self\", title: \"#p${parent_issue} <短い題>\" }\`
+(いまの親の題: ${parent_title:-<名乗っていない>})"
+    jq -nc --arg r "$reason" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
+    exit 0
+  fi
 fi
 
 # 親の marker (自分のタイトル。session-role-log.sh が書く) と issue 番号を突き合わせる。
