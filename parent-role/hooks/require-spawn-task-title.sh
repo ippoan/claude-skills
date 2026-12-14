@@ -22,7 +22,7 @@
 # Bash 経路 (2026-12-04、Refs ippoan/claude-skills#227): ippoan/alc-app#793 で親が
 # claude-spawn (Bash から tmux に子を起こす) を使い、spawn_task を通らずに命名の検査を
 # 素通りした。Bash では claude-spawn の**起動**だけを見る。起動しない旗
-# (-l -k -q -s -w -W -r -R -f -g -u -h。~/.local/bin/claude-spawn の getopts が出どころ —
+# (-l -k -q -s -w -W -r -R -f -g -A -G -D -U -u -h。~/.local/bin/claude-spawn の getopts が出どころ —
 # 旗が増えたら下の getopt 文字列と一緒に直す) と、claude-spawn でない Bash は素通し。
 # ★ Bash 経路では「marker が無ければ素通し」(下の (a)) を適用しない。名乗る前の親が
 #   claude-spawn で子を起こした実例がそれなので、-n が無い・3 形に当たらないは marker 無しでも deny。
@@ -64,9 +64,9 @@ def parse(t):
     for i, x in enumerate(w):
         if os.path.basename(x) == "claude-spawn" and (i == 0 or w[i-1] in SEP or w[i-1] in ("bash", "sh", "exec")):
             a = w[i+1:]; a = a[:next((j for j, y in enumerate(a) if y in SEP), len(a))]
-            try: o = getopt.getopt(a, "n:d:m:a:u:r:RlfgwW:k:q:s:Th")[0]
+            try: o = getopt.getopt(a, "n:d:m:a:u:r:RlfgAGD:U:wW:k:q:s:Th")[0]
             except getopt.GetoptError: o = []
-            return "skip" if any(k[1] in "lkqswWrRfguh" for k, _ in o) else "launch:" + dict(o).get("-n", "")
+            return "skip" if any(k[1] in "lkqswWrRfguhAGDU" for k, _ in o) else "launch:" + dict(o).get("-n", "")
     return "skip"
 s = sys.stdin.read()
 for t in [s] + s.splitlines():

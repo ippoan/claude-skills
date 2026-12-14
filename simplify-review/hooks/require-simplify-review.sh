@@ -40,9 +40,9 @@ def parse(t):
     for i, x in enumerate(w):
         if os.path.basename(x) == "claude-spawn" and (i == 0 or w[i-1] in SEP or w[i-1] in ("bash", "sh", "exec")):
             a = w[i+1:]; a = a[:next((j for j, y in enumerate(a) if y in SEP), len(a))]
-            try: o = getopt.getopt(a, "n:d:m:a:u:r:RlfgwW:k:q:s:Th")[0]
+            try: o = getopt.getopt(a, "n:d:m:a:u:r:RlfgAGD:U:wW:k:q:s:Th")[0]
             except getopt.GetoptError: o = []
-            return "skip" if any(k[1] in "lkqswWrRfguh" for k, _ in o) else "launch:" + dict(o).get("-n", "")
+            return "skip" if any(k[1] in "lkqswWrRfguhAGDU" for k, _ in o) else "launch:" + dict(o).get("-n", "")
     return "skip"
 s = sys.stdin.read()
 for t in [s] + s.splitlines():
