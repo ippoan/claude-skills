@@ -6,19 +6,15 @@ description: rust-alc-api を Cloudflare Workers に分割した後の運用 (mi
 # alc-workers-ops — 分割 worker と migration の運用
 
 rust-alc-api を Cloudflare Worker に分割していく運用 (ippoan/rust-alc-api#697)。
-**worker は worker ごとに別の repo に置く** (最初は ippoan/alc-vein-worker。
-ippoan/rust-alc-api#721。2026-10-02 までは rust-alc-api の `workers/vein/` に在った)。
-vein が最初の worker で本番に出ている (2026-10-02 に、本番の DB 接続を Hyperdrive 経由にした。
-ippoan/rust-alc-api#723)。**事実だけを書く。ホスト名・IP・account ID・
+**worker は worker ごとに別の repo に置く** (最初の worker は ippoan/alc-vein-worker)。**ホスト名・IP・account ID・
 Tunnel ID・Supabase の project ref・プーラーのホスト名・Hyperdrive の設定の ID・証明書の ID は
 ここにも PR にも書かない。**
 
 ## 1. migration の正本は ippoan/alc-migrations
 
 - 新しい migration は **alc-migrations に PR を出す**。
-- rust-alc-api の `migrations/`・`scripts/init_local_db.sql`・`scripts/local_app_grants.sql` は
-  **切り替え (rust-alc-api#754) で消した。足し直し禁止** (`ci.yml` の `pr-limit` job の step が落とす。
-  rust-alc-api#700)。
+- rust-alc-api に `migrations/`・`scripts/init_local_db.sql`・`scripts/local_app_grants.sql` を
+  **足し直さない** (`ci.yml` の `pr-limit` job の step が落とす)。
 - alc-migrations の中身: 薄い crate `alc-migrations` (`MIGRATOR` = `sqlx::migrate!`、
   `INIT_LOCAL_DB`、`LOCAL_APP_GRANTS`、feature `cli` の `alc-migrate` バイナリ)。
 - **版の規約**: minor = 最新の migration 番号 (例 `0.152.0`)、patch = SQL 以外の変更。
@@ -26,8 +22,7 @@ Tunnel ID・Supabase の project ref・プーラーのホスト名・Hyperdrive 
 - 133 番は欠番 (埋めない)。件数・最大番号は `migrations/` を見る (ここに数を書かない。すぐ古くなる)。
 - CI は test / replay (postgres に 0 から流す) / safety で、約 1.5 分。
 - 公開: tag `v*` → crates.io の trusted publishing。**初回だけは手で公開が要る (未実施)**。
-- **rust-alc-api はこの crate に切り替え済み** (rust-alc-api#754)。`Cargo.toml` の git 依存の
-  **rev** で版を決める (crates.io ではない)。新しい migration を取り込むには rev を上げる。
+- **rust-alc-api は `Cargo.toml` の git 依存の rev で版を決める** (crates.io ではない)。新しい migration を取り込むには rev を上げる。
   - テストと staging の起動 (`src/bin/migrate.rs`) は、同じ rev の `INIT_LOCAL_DB` を
     `to_regnamespace('alc_api')` が NULL のときだけ流し、続けて `MIGRATOR` を流す (空の DB から作る)。
     init は冪等でない (`CREATE ROLE`) ので、この判定を外さない。
@@ -35,8 +30,7 @@ Tunnel ID・Supabase の project ref・プーラーのホスト名・Hyperdrive 
     remote cache で古いものが返る)。
   - frontend の結合テスト (ci-workflows の `frontend-ci.yml`) は、検証する backend の SHA の
     `Cargo.toml` から rev を読み、その rev の `scripts/init_local_db.sql` を alc-migrations から取る
-    (ci-workflows#198)。**各 repo に init の写しを commit しない** (auth-worker#670 で消した。
-    写しが古いと、migration と食い違って Release Wave の再テストが落ちる)。
+    。**各 repo に init の写しを commit しない** (写しが古いと、migration と食い違って Release Wave の再テストが落ちる)。
 - 規範:
   - 適用済み migration は変えない (checksum は SQL 本文の SHA-384)。
   - 既定は足すだけ (expand)。消す・名前を変えるのは全 worker が移った後に別 PR (contract)。
@@ -88,9 +82,8 @@ Tunnel ID・Supabase の project ref・プーラーのホスト名・Hyperdrive 
 - 本番のタグは、その repo の Tag Release (手動 `workflow_dispatch`、入力 `bump` = patch / minor / major)
   で打つ。**マージでの自動タグは無い** (マージ = staging、手動のタグ = 本番)。手で `v*` を push しない。
   タグが 1 つも無いときの最初は `bump=minor` で `v0.1.0`。
-- 単独 repo なので `v*` が backend のタグと当たらない。**rust-alc-api の `tag-release.yml` から入力
-  `target` は無くなった**ので、接頭辞付きのタグ (`worker-vein-v*`) と `target=worker-vein` はもう使わない。
-  rust-alc-api で `v*` を打つと backend の本番 migration と配信が走るのは今までどおり。
+- 接頭辞付きのタグ (`worker-vein-v*`) は使わない。rust-alc-api で `v*` を打つと、backend の本番 migration と
+  配信が走る。
 - staging の DB の image が使う SQL は、ippoan/alc-migrations を rev 固定で取る
   (worker の repo の `container/ALC_MIGRATIONS_REV` と `scripts/fetch-migrations.sh`)。
 - 応答ヘッダ `x-worker-version` (Cloudflare の version id) と `x-worker-tag` で、どの版が
@@ -104,13 +97,9 @@ Tunnel ID・Supabase の project ref・プーラーのホスト名・Hyperdrive 
 ## 4. secret と token
 
 - Cloudflare の token は **org の secret `CLOUDFLARE_API_TOKEN`** を使う。repo 単位に同名の
-  secret を置かない (新しい worker の repo でも同じ。repo 単位の古い無効な token が org を上書きしてデプロイが落ちた。
-  ユーザー「orgつかえよ」)。
-- **Secret Manager に secret を増やさない。** 先に既存のものが使えないか確かめる
-  (ユーザー「すでに secret 入ってるはずでしょ ふやすな」)。
-- **vein の本番の DB 接続は Hyperdrive 経由** (binding `VEIN_HYPERDRIVE`。alc-vein-worker のタグ `v0.1.1`、
-  ippoan/rust-alc-api#723)。それまでの Secrets Store の binding `VEIN_DATABASE_URL` の段
-  (ippoan/rust-alc-api#720) は無くなった。`wrangler.toml` に書くのは Hyperdrive の設定の ID だけで、
+  secret を置かない (repo 単位の値が org を上書きし、古い token だとデプロイが落ちる)。
+- **Secret Manager に secret を増やさない。** 先に既存のものが使えないか確かめる (ユーザー指示)。
+- **vein の本番の DB 接続は Hyperdrive 経由** (binding `VEIN_HYPERDRIVE`)。`wrangler.toml` に書くのは Hyperdrive の設定の ID だけで、
   接続先と資格情報は設定の側に在る (repo に書かない)。
 - **Hyperdrive の設定は、実行用ロールのもの 1 つを複数の worker で共有する** (worker ごとに作らない)。
   query caching は無効。

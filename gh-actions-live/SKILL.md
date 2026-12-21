@@ -3,19 +3,11 @@ name: gh-actions-live
 description: >
   GitHub Actions の run 状態変化を、拡張 (ippoan/gh-actions-live。Linux の headless Chromium) →
   Linux の常駐 bridge → Monitor の ws /watch で **自分の repo / run だけ push で受け取る**運用。`gh run list` を sleep
-  ループで叩く代わりに使う。Claude から拡張の設定・ウィンドウ起動・再読込が
-  bridge 経由 / github.com のタブ経由でできる。トリガー: 「CI を見張って」
-  「PR の CI 待ち」「Actions を watch」「gh-actions-live」「bridge」「ダッシュボード
-  開いて」「拡張の設定を入れて」「run の変化を通知」「alive socket」等。
-  Access 保護下の zone を Linux から叩くときの承認にも使う。トリガー:
-  「Access ログイン」「cloudflared access login」「wrangler dev --remote が止まる」等。
-  PR 作成時に bridge へ自動で繋ぐ Claude Mod (pr-bridge-watch、function hooks) の導入・挙動・
-  archive との関係にも使う。トリガー: 「pr-bridge-watch」「Claude Mods」「function hooks」
-  「CLAUDE_CODE_ENABLE_FUNCTION_HOOKS」「PR を作ったら自動で見張る」「Monitor が archive を塞ぐ」「[pr-bridge-watch:stop]」等。
-  CI を会話の中・横に見せる口にも使う。トリガー: 「ウィジェット」「actions_dashboard」「右側パネル」
-  「/actions-pane」「connector を繋ぎ直す」「ホスト診断」等。
-  右側パネルで Release Wave の切り替え待ちを見て Flip する口にも使う。トリガー: 「Release Wave」「切り替え待ち」
-  「Flip」「pending flip」等。
+  ループで叩く代わりに使う。CI を待つ・見張る (「CI を見張って」「PR の CI 待ち」)、bridge や拡張の設定・
+  再読込 (「bridge」「alive socket」)、PR を作ると自動で見張る Claude Mod (「pr-bridge-watch」「function hooks」
+  「Monitor が archive を塞ぐ」「[pr-bridge-watch:stop]」)、CI を会話の中・横に見せるウィジェットと右側パネル
+  (「actions_dashboard」「/actions-pane」)、パネルからの Release Wave の切り替え待ちの Flip、Access 保護下の zone を
+  Linux から叩くときの承認 (「cloudflared access login」「wrangler dev --remote が止まる」) に使う。
 ---
 
 # gh-actions-live — Actions の変化を push で受ける
@@ -36,8 +28,7 @@ Claude ── 拡張が入った Chromium の github.com タブ → chrome.runti
 WebSocket を購読する。集約ダッシュボード (repo あたり 1〜2 件に畳むもの) と違い、
 **同一 repo の並列 run が全部個別に見える**。
 
-**拡張は Linux の headless Chromium だけで動く (#62。Windows の拡張・MSI・native host は #79 で撤去)。** 拡張を bridge と同じ Linux の headless Chromium
-(`gh-actions-browser.service`、systemd --user) に載せて常駐させる。snap の Chromium、プロファイルは
+**拡張は bridge と同じ Linux の headless Chromium だけで動く** (`gh-actions-browser.service`、systemd --user で常駐)。snap の Chromium、プロファイルは
 `~/snap/chromium/common/gh-actions-live-profile`、CDP は `127.0.0.1:9223` だけ (外へ出さない — ログイン済み
 ブラウザの全権になる)。GitHub のログインは `linux-browser/github-login.sh` (2FA は GitHub Mobile。
 パスキーは headless で使えない)。導入は repo の README「Linux で拡張を動かす」(§4)。
@@ -53,7 +44,7 @@ WebSocket を購読する。集約ダッシュボード (repo あたり 1〜2 �
     `claude mcp add` のローカル MCP (`mcp__gh-actions-live__…`) ではウィジェットは描かれない (テキストだけ)
   - Code タブのホストは `hostCapabilities` に `serverTools` を出さない (ウィジェットからの `tools/call` は -32601) が
     `serverResources` は出す → ウィジェットは `resources/read` (`gh-actions-live://dashboard?repo=…&since=…`) で
-    5 秒ごとに更新する (#73 で診断・#74)。ウィジェット下の「ホスト診断」で `mode` (tools / resources / none) と
+    5 秒ごとに更新する。ウィジェット下の「ホスト診断」で `mode` (tools / resources / none) と
     `firstRead` が見える。`none` なら自動更新されないので呼び直す
   - **ウィジェットの HTML やツールの引数を変えたら、claude.ai の設定 → Connectors で connector を切断 → 接続し直す。**
     claude.ai は接続時に `ui://` を先読みして使い回す (bridge の入れ替えでも新しいセッションでも読み直さない)。
@@ -61,7 +52,7 @@ WebSocket を購読する。集約ダッシュボード (repo あたり 1〜2 �
 - **右側パネル**: pr-bridge-watch 0.1.8 の `hooks/pane.tsx`。PR を作ると、その repo の run (PR 作成 1 分前以降) が
   Code タブの右側パネルに 5 秒ごとに出る。`/actions-pane owner/repo` で repo を足して開く (引数なしはセッションの
   `git remote get-url origin` から repo を引いて足す)。plugin の更新は `claude plugin update` の後、**新しいセッションからしか効かない**
-  - **Release Wave の切り替え待ち (pending flip)** (0.1.7〜、ippoan/gh-actions-live#83): run の下に、**パネルを開いている間だけ**
+  - **Release Wave の切り替え待ち (pending flip)** : run の下に、**パネルを開いている間だけ**
     30 秒ごとに出る。データは ci-dashboard の connector の `release_wave_pending_state` (`unified`) を mod が `$.tool.call` で読む
     (ci-dashboard は OAuth / CF Access の内側で mod も bridge も token を持たないため、bridge は通さない)。
     connector が無ければ「ci-dashboard の connector が繋がっていません」と出して読みを止める → 繋いだら `/actions-pane` で再開
@@ -70,13 +61,11 @@ WebSocket を購読する。集約ダッシュボード (repo あたり 1〜2 �
     会話に回し、セッションの許可カードで止まる (確認が 2 回になるのは仕様。ask を外さない)
   - 投げた後は「切り替えを依頼しました (GitHub Actions で実行)」とだけ出し、**成否は断言しない**。次の読みで
     「切り替え待ちから消えました」/「まだ切り替え待ちに残っています」を出す (最大 5 分追う)。結果は Release Wave の run で見る
-- push で現れた run は bridge が最初に見た時刻 (`seenAt`) を持つ (#76)。経過時間は実際より短く出うる
+- push で現れた run は bridge が最初に見た時刻 (`seenAt`) を持つ。経過時間は実際より短く出うる
 
 ## 1. CI を見張る (Linux 側)
 
-**bridge は systemd --user で常駐している。セッションから起動しない / 止めない**
-(Node 版 `bridge/ws-bridge.mjs` は廃止 ippoan/gh-actions-live#42。セッションが起動していた頃は 8799 を取り合い、
-全 repo の変化が起動したセッションにだけ流れて「無関係な通知」が続いた)。見張りは `/watch` に条件を付けて繋ぐ:
+**bridge は systemd --user で常駐している。セッションから起動しない / 止めない** (8799 を取り合う)。見張りは `/watch` に条件を付けて繋ぐ:
 
 ```
 Monitor({ ws: { url: "ws://127.0.0.1:8799/watch?repo=ippoan/rust-alc-api&workflow=CI&run=1619" },
@@ -92,7 +81,7 @@ Monitor({ ws: { url: "ws://127.0.0.1:8799/watch?repo=ippoan/rust-alc-api&workflo
 - **`ref` が付かない run・main 以外の ref で走る run がある**: `repository_dispatch` で走る workflow (例: Release Wave = release-wave-flip) は
   Actions ページに branch が出ないので `[<ref>]` 無しで流れ、`ref=main` に一致しない。タグ push で走る配信の CI は ref がタグ名 (`v0.0.162` 等)。
   PR → マージ → 配信まで見るなら /watch を分けて張る: ① `ref=<PR の branch>` ② `workflow=Release Wave` (repo と AND)。
-  タグの CI は `ref=<タグ>` か `workflow=CI&run=<番号>`。実害 2026-09-11: `ref=main` だけで待ち、Release Wave の完了を取りこぼした (Refs ippoan/alc-app-s3#135)
+  タグの CI は `ref=<タグ>` か `workflow=CI&run=<番号>`
 - `watch: 拡張 (ダッシュボード) が…` の行は拡張が bridge から外れた / 戻った合図 (外れている間は変化が届かない)。
   bridge が落ちれば socket が閉じる
 - watch 対象の repo は拡張の設定 (`set-config` の `repos`、**全セッション共通**)。無い repo は足す。
@@ -120,8 +109,7 @@ tool 結果の直後に context が 1 行来るので、それを読んで判断
 | (何も来ない) | 同じセッション・同じ branch は二度張らない仕様。または mod が読まれていない (下の導入) |
 
 - **CI の途中経過を会話に出さない。** queued ⇄ currently running は job の切り替わりで何度も行き来する。
-  待つのは background の agent に任せ (hook の Monitor は `TaskStop` してよい)、報告は完了・失敗・merge の 1 回だけ
-  (ユーザー指示 2026-11-12「むだにだすのやめろ」「agentにまかせろ」)。見た目はウィジェット / 右側パネル (§0) が受け持つ
+  待つのは background の agent に任せ (hook の Monitor は `TaskStop` してよい)、報告は完了・失敗・merge の 1 回だけ。見た目はウィジェット / 右側パネル (§0) が受け持つ
 - **Monitor は archive を塞がないように止まる。** persistent な Monitor は `archive_session` を「still has live work」で
   拒否させる。mod の止めどきは 3 つ (ログに `…を止めた` が出る):
   - **Actions 通知 (task-notification) が来るたびに全部の見張りを local branch と突合**し、消えていたら `TaskStop`。
@@ -146,7 +134,7 @@ tool 結果の直後に context が 1 行来るので、それを読んで判断
   入れた / 更新した plugin は**起動中のセッションでは読み直されない** (新しいセッションから効く)。
   install 時の「userConfig option not yet set」は既定値 (`bridgeUrl` = `ws://127.0.0.1:8799`) で動くので無視してよい
 - mod を直すときは ippoan/gh-actions-live の README「PR を作ったら bridge に自動で繋ぐ」と CLAUDE.md。
-  **`plugin.json` の version を必ず上げる** (上げないと `claude plugin update` が「最新」と返して取り込まれない。#70 で踏んだ)。
+  **`plugin.json` の version を必ず上げる** (上げないと `claude plugin update` が「最新」と返して取り込まれない)。
   `hooks.json` の `modules` は 1 plugin に 1 つ (2 つ目は validate が拒否) → 入口 `hooks/index.ts` で束ねる
 
 bridge の状態:
@@ -205,13 +193,13 @@ cloudflared access login <host>
 # → 出た https://<host>/cdn-cgi/access/cli?... をチャットに貼り、ユーザーに Approve を押してもらう
 ```
 
-**★ これは無人化ではない。** `session_duration` ごと (既定 24h) に**人が Approve を押す運用は残る**。
+**これは無人化ではない。** `session_duration` ごと (既定 24h) に**人が Approve を押す運用は残る**。
 無人で回る cron / スケジュール実行の途中にこの手順を挟まないこと (誰も押さないまま止まる)。
 
 **有効期限は `session_duration` (既定 24h)。** 切れたら同じ手順で入れ直す。
 キャッシュ本体 `~/.cloudflared/*token` (0600) は**残してよい**。
 
-**★ トークンをログやファイルに残さない。** `cloudflared` は**標準出力に JWT を出す**。
+**トークンをログやファイルに残さない。** `cloudflared` は**標準出力に JWT を出す**。
 リダイレクトで書き出したら取得後に `shred` / `rm` する。貼り付け・grep 結果・
 親への報告にも載せない (チャットに貼るのは承認 URL だけ)。
 
@@ -225,21 +213,18 @@ README「Linux で拡張を動かす」を見る。
 - **`gh run list` をループで叩かない。** この拡張が watch 対象なら変化は勝手に届く。
   watch 対象に無い repo は `set-config` で足す
 - **bridge をセッションから起動しない / kill しない。** 8799 は systemd の `gh-actions-bridge` が持つ。
-  node の bridge を起動すると取り合いになり、systemd 側が `Address already in use` で再起動を繰り返す
-  (journal に出る)。「無関係な通知が続く」は bridge の stdout を Monitor していたのが原因 → `/watch` で絞る
+  別に起動すると、systemd 側が `Address already in use` で再起動を繰り返す (journal に出る)
 - `pkill -f '<文字列>'` は**その文字列を含む自分の bash -c ごと殺す** (exit 144 で何も出ずに終わる)。pid を指定して kill する
 - ack / status の結果は `/watch` には来ない (通知ノイズ防止)。`journalctl --user -u gh-actions-bridge` を grep
 - alive の WebSocket は github.com のタブ (content script) で張る。拡張ページから張ると `Origin: chrome-extension://` で
-  握手直後に 1006 で切られ、DNR では握手の Origin を変えられない (v0.0.19 で実測・失敗)
+  握手直後に 1006 で切られ、DNR でも握手の Origin は変えられない
 - **Chrome 133+ では unpacked 拡張はデベロッパー モードのときだけ有効。** オフだと `reload` で `unsupportedDeveloperExtension` として
   無効化され bridge に戻らない。`chromium.sh` が起動時にオンにしている。止まったら gh-actions-live の main clone で
   `node linux-browser/developer-mode.mjs` (再起動不要) か `systemctl --user restart gh-actions-browser`
 - 切断時に無条件で Actions ページを取り直すと 5 秒周期ポーリングになる → バックオフ必須
 - 詳細な経緯・未解決は repo の issue と memory (`gh-actions-live-bridge`)
-- `ref=main` だけの /watch で配信を待たない (Release Wave は ref 無し、タグの CI は ref がタグ名。§1)
 - **mod (pr-bridge-watch) で `$` を変数に代入しない。** `claude plugin validate` が拒否し、module ごと読まれない
   (install は成功して見える)。dispatch を越える timer は `session.start` で `$.clock.every(…)` の閉包を持つ
 - **plugin が張った Monitor の task ID は transcript に残らない。** 旧版 (task ID を context に出さない) が張った
   Monitor は後から `TaskStop` できず、そのセッションの archive を塞ぐ → アプリのタスク一覧から止める
-- **Monitor の通知ごとに「まだ終わっていません」と返さない。** 途中経過は黙り、完了・失敗・merge の 1 回だけ報告する (§1)
 - **bridge を入れ替えると ws の Monitor は 1006 で閉じる。** CI の途中なら張り直すか、待ちを agent に任せる
