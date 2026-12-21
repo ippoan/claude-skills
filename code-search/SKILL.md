@@ -59,8 +59,7 @@ Release asset `code-index.db.gz`(索引)と `dup-pairs.json`(重複台帳)が成
 - 埋め込み入力は 2000 字 cap (attention は系列長の 2 乗)。索引とクエリは
   必ず同一モデル (`indexer/db.py` の `MODEL_NAME` が正)。
 - **MCP server 用に 2 つ目の clone を作らない。** 誰も pull しないので黙ってズレる
-  (実測 2026-09-20: main より 2 PR 遅れたまま動いていた。索引は答えに鮮度を添えるが、
-  コード側は何 revision で答えているか言わないので気づけなかった)。既にある clone を指す。
+。既にある clone を指す。
   答えの末尾の `code @ <sha>` が、実際に走っているコードの revision。
 - **`git pull` は走行中の server に届かない。** プロセスは起動時に 1 回コードを読むだけ
   (MCP server はセッションごとに spawn される)。pull の後はセッションを開き直す。
