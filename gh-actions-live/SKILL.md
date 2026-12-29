@@ -83,7 +83,7 @@ Monitor({ ws: { url: "ws://127.0.0.1:8799/watch?repo=ippoan/rust-alc-api&workflo
 - PR の branch 全体を見るなら `ref=<branch>` (こちらは閉じない)
 - **`ref` が付かない run・main 以外の ref で走る run がある**: `repository_dispatch` で走る workflow (例: Release Wave = release-wave-flip) は
   Actions ページに branch が出ないので `[<ref>]` 無しで流れ、`ref=main` に一致しない。タグ push で走る配信の CI は ref がタグ名 (`v0.0.162` 等)。
-  PR → マージ → 配信まで見るなら /watch を分けて張る: ① `ref=<PR の branch>&pr=<番号>` (PR の CI・main・タグの配信) ② `workflow=Release Wave` (repo と AND)。
+  PR → マージ → 配信まで見るなら /watch を分けて張る: ① `ref=<PR の branch>&pr=<番号>` (PR の CI・main・タグの配信。`run-name` にタグを出す repo は flip も) ② それ以外の repo の flip は `workflow=Release Wave` (repo と AND)。
   タグの CI は `ref=<タグ>` か `workflow=CI&run=<番号>`
 - `watch: 拡張 (ダッシュボード) が…` の行は拡張が bridge から外れた / 戻った合図 (外れている間は変化が届かない)。
   bridge が落ちれば socket が閉じる
@@ -126,7 +126,9 @@ tool 結果の直後に context が 1 行来るので、それを読んで判断
   届かない。desktop の Monitor は `persistent` が無く `timeout_ms` は 30 分まで — 切れたら通知が来るので同じ引数で張り直す。
   0.1.1 の「Claude desktop では app が PR の CI を監視するので…張らない」が出たら mod が古い (`claude plugin update`)。自分で
   `Monitor({ ws: { url: "ws://127.0.0.1:8799/watch?repo=<owner%2Frepo>&ref=<branch>" }, description: "…", timeout_ms: 1800000 })`
-- タグの配信は mod の見張りにそのまま届く。Release Wave (flip) の run は PR 番号も ref も無いので、見るなら `workflow=Release Wave` を別に張る
+- タグの配信は mod の見張りにそのまま届く。flip (Release Wave) も、見張りが配信の run で覚えたタグが題に入っていれば届く
+  (caller の `release-wave.yml` に `run-name: ${{ github.event.action }} ${{ github.event.client_payload.target_tag }}` が要る。
+  今は ippoan/alc-app だけ。無い repo では `workflow=Release Wave` を別に張る)
 - 導入 (Claude Code **2.1.260 以上**。デスクトップアプリの CLI は `~/.claude/remote/ccd-cli/<版>`):
   ```
   # ~/.claude/settings.json の env に "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1"
