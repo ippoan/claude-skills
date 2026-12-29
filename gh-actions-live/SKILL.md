@@ -75,7 +75,7 @@ Monitor({ ws: { url: "ws://127.0.0.1:8799/watch?repo=ippoan/rust-alc-api&workflo
           description: "rust-alc-api CI #1619", persistent: true, timeout_ms: 3600000 })
 ```
 - 1 フレーム = 1 通知 (`<repo> <workflow> #<run>: <from> → <to> [<ref>] — <title>`)。条件に合わない run は来ない
-- 条件: `repo` / `ref` (branch 完全一致。長い名前は先頭 40 文字) / `run` / `workflow` (部分一致・大小無視) / `by`。
+- 条件: `repo` / `ref` (branch 完全一致。長い名前は先頭 40 文字) / `pr` (PR 番号。`ref` とは OR。マージ後の main とタグの run も拾う) / `run` / `workflow` (部分一致・大小無視) / `by`。
   同じ key を重ねると OR、違う key は AND。条件なしは 400 (`all=1` で全量)
 - 繋いだ直後に現在値が 1 行来る (進行中の run と、`run` 指定の run)。既に終わった run でも待ちぼうけにならない
 - `run` 指定なら、その run が終わると bridge が socket を閉じる (close 1000 `done`) = 見張りが自動で終わる。
@@ -83,7 +83,7 @@ Monitor({ ws: { url: "ws://127.0.0.1:8799/watch?repo=ippoan/rust-alc-api&workflo
 - PR の branch 全体を見るなら `ref=<branch>` (こちらは閉じない)
 - **`ref` が付かない run・main 以外の ref で走る run がある**: `repository_dispatch` で走る workflow (例: Release Wave = release-wave-flip) は
   Actions ページに branch が出ないので `[<ref>]` 無しで流れ、`ref=main` に一致しない。タグ push で走る配信の CI は ref がタグ名 (`v0.0.162` 等)。
-  PR → マージ → 配信まで見るなら /watch を分けて張る: ① `ref=<PR の branch>` ② `workflow=Release Wave` (repo と AND)。
+  PR → マージ → 配信まで見るなら /watch を分けて張る: ① `ref=<PR の branch>&pr=<番号>` (PR の CI・main・タグの配信) ② `workflow=Release Wave` (repo と AND)。
   タグの CI は `ref=<タグ>` か `workflow=CI&run=<番号>`
 - `watch: 拡張 (ダッシュボード) が…` の行は拡張が bridge から外れた / 戻った合図 (外れている間は変化が届かない)。
   bridge が落ちれば socket が閉じる
@@ -94,15 +94,14 @@ Monitor({ ws: { url: "ws://127.0.0.1:8799/watch?repo=ippoan/rust-alc-api&workflo
 
 **`gh pr create` / `pr-push.sh` の後に自分で Monitor を張らない。** plugin `pr-bridge-watch@gh-actions-live`
 (ippoan/gh-actions-live の `mods/pr-bridge-watch`、function hooks = Claude Mods) が Bash の `tool.call` を包み、
-PR の URL が出たら `gh pr view --json headRefName` の branch で `/watch?repo=…&ref=<branch>` に Monitor を張る。
+PR の URL が出たら `gh pr view --json headRefName` の branch で `/watch?repo=…&ref=<branch>&pr=<番号>&quiet=1` に Monitor を張る。
 tool 結果の直後に context が 1 行来るので、それを読んで判断する:
 
 | context | 意味 / やること |
 |---|---|
-| `…に Monitor で繋いだ (task <id>)。local の branch が消えたら次の Actions 通知で…自動で止める` | 何もしない。通知を待つ |
+| `…に Monitor で繋いだ (task <id>)。**TaskStop しない**…` | 何もしない。通知を待つ (PR の CI の後と、マージ後の main・タグの配信の後に来る) |
 | `pr-bridge-watch: この PR の CI はウィジェットで見せる…actions_dashboard を { repo, since } で 1 回呼ぶ` | 書いてある引数でそのまま呼ぶ (connector 経由。§0) |
 | `… → Monitor (task X) は既に終わっていた` | bridge の再起動で Monitor が先に閉じていただけ (0.1.4〜)。害は無い |
-| `local に branch <ref> が見つからず突合では止まらない` | 別 clone で作った PR 等。要らなくなったら自分で `TaskStop` |
 | `bridge (…) に届かない。…戻ったら Monitor({ … })` | bridge を直し (§1 bridge の状態)、書いてある引数で自分で張る |
 | `Monitor を張れなかった (…)` / `Monitor の起動に失敗 (…)` | 書いてある引数で自分で張る |
 | `task ID が取れず自動では止められない` | 要らなくなったら自分で `TaskStop` (残すと archive が塞がる) |
@@ -112,22 +111,22 @@ tool 結果の直後に context が 1 行来るので、それを読んで判断
 | (何も来ない) | 同じセッション・同じ branch は二度張らない仕様。または mod が読まれていない (下の導入) |
 
 - **CI の途中経過を会話に出さない。** queued ⇄ currently running は job の切り替わりで何度も行き来する。
-  待つのは background の agent に任せ (hook の Monitor は `TaskStop` してよい)、報告は完了・失敗・merge の 1 回だけ。見た目はウィジェット / 右側パネル (§0) が受け持つ
+  **hook の Monitor は止めない** (PR が開いている間とマージから 1 時間は mod が `TaskStop` を断る)。`sleep` / `gh run watch` の
+  自前の待ちにも替えない — CI の完了・マージ・タグに気付かなくなる (2026-12-29)。知らせは「失敗」と「実行中の run は無い」だけ (`quiet=1`)。
+  来たら次の作業 (flip 等) を進め、会話への報告は失敗と本番への切り替えだけ。見た目はウィジェット / 右側パネル (§0) が受け持つ
 - **Monitor は archive を塞がないように止まる。** persistent な Monitor は `archive_session` を「still has live work」で
   拒否させる。mod の止めどきは 3 つ (ログに `…を止めた` が出る):
-  - **Actions 通知 (task-notification) が来るたびに全部の見張りを local branch と突合**し、消えていたら `TaskStop`。
-    PR は親が作る → 子の archive + worktree-janitor で branch が消える → 親に次の通知が来た時点で止まる
-    (通知が来るまでは残る。gh の polling はしない)
+  - **Actions 通知 (task-notification) が来るたびに全部の見張りの PR を見て**、閉じたかマージから 1 時間たっていたら `TaskStop`
   - `archive_session { session_id: "self" }` の直前に全部止める
   - **他のセッションの archive が live work で断られたら**、mod が相手へ `[pr-bridge-watch:stop]` 入りの
     `send_message` を送って 3 秒後に 1 回やり直す。相手の mod はそれを飲み込み (turn を起こさない) 全部止める。
     やり直しの結果に `やり直して畳めた` / `まだ畳めない` が添えられる。**`[pr-bridge-watch:stop]` が本文で届いたら**
     相手の mod が古い / 入っていない — `TaskStop` で Monitor を止めるだけで返信は要らない
-- **Claude desktop でも張る** (0.1.2〜。今の版は 0.1.11)。desktop の app が起こすのは Auto-fix オンの PR の失敗だけで、CI の成功・merge は
+- **Claude desktop でも張る** (0.1.2〜。今の版は 0.1.12)。desktop の app が起こすのは Auto-fix オンの PR の失敗だけで、CI の成功・merge は
   届かない。desktop の Monitor は `persistent` が無く `timeout_ms` は 30 分まで — 切れたら通知が来るので同じ引数で張り直す。
   0.1.1 の「Claude desktop では app が PR の CI を監視するので…張らない」が出たら mod が古い (`claude plugin update`)。自分で
   `Monitor({ ws: { url: "ws://127.0.0.1:8799/watch?repo=<owner%2Frepo>&ref=<branch>" }, description: "…", timeout_ms: 1800000 })`
-- Release Wave / タグの CI は ref が branch ではないので mod は張らない。配信まで見るなら §1 の注意どおり別に張る
+- タグの配信は mod の見張りにそのまま届く。Release Wave (flip) の run は PR 番号も ref も無いので、見るなら `workflow=Release Wave` を別に張る
 - 導入 (Claude Code **2.1.260 以上**。デスクトップアプリの CLI は `~/.claude/remote/ccd-cli/<版>`):
   ```
   # ~/.claude/settings.json の env に "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1"
